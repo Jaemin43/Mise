@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>대한민국 미세먼지 지도</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root {
+    --grade-good: #4d9de0;
+    --grade-moderate: #2ecc71;
+    --grade-bad: #f39c12;
+    --grade-verybad: #e74c3c;
+    --bg: #f4f6f8;
+    --panel-bg: #ffffff;
+    --border: #e2e6ea;
+    --text-main: #1f2937;
+    --text-sub: #6b7280;
+    --accent: #2f6fed;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text-main);
+  }
+  #app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 14px 20px;
+    background: var(--panel-bg);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  header h1 { font-size: 18px; margin: 0; }
+  header .sub { font-size: 12px; color: var(--text-sub); }
+
+  /* ---------- Favorites bar ---------- */
+  #favorites-bar {
+    flex-shrink: 0;
+    background: var(--panel-bg);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    overflow-x: auto;
+  }
+  #favorites-bar .label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-sub);
+    white-space: nowrap;
+  }
+  .fav-card {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 12px;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .fav-card:hover { border-color: var(--accent); background: #eef3ff; }
+  .fav-card .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .fav-card .name { font-size: 13px; font-weight: 600; }
+  .fav-card .pm { font-size: 11px; color: var(--text-sub); }
+  .fav-card.empty {
+    font-size: 12px; color: var(--text-sub); font-style: italic; cursor: default;
+    background: transparent; border-style: dashed;
+  }
+  /* ---------- Main (map) ---------- */
+  main {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+  #peninsula-map {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #eaf2fb;
+  }
+  #peninsula-map svg { width: auto; height: 94%; max-width: 94%; }
+  .region {
+    fill: #e4ecdb;
+    stroke: #ffffff;
+    stroke-width: 1;
+    stroke-linejoin: round;
+    cursor: pointer;
+    transition: fill .15s ease;
+  }
+  .region:hover { fill: #cfe0c3; }
+  .region.selected { fill: #cfe3fa; stroke: var(--accent); stroke-width: 1.4; }
+  .region-label {
+    font-size: 7px;
+    font-weight: 600;
+    fill: var(--text-sub);
+    text-anchor: middle;
+    pointer-events: none;
+    user-select: none;
+  }
+  .station-dot {
+    cursor: pointer;
+    stroke: #ffffff;
+    stroke-width: 1.5;
+    opacity: 1;
+    transition: r .12s ease, opacity .15s ease;
+  }
+  .station-dot:hover { stroke-width: 2.5; }
+  .station-dot.selected {
+    stroke: #1f2937;
+    stroke-width: 3;
+  }
+  .station-dot.dimmed { opacity: .25; }
+
+  /* ---------- Legend ---------- */
+  #legend {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    background: rgba(255,255,255,0.95);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    z-index: 5;
+  }
+  #legend .title { font-weight: 700; margin-bottom: 6px; font-size: 12px; }
+  #legend .row { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  #legend .dot { width: 10px; height: 10px; border-radius: 50%; }
+
+  /* ---------- Detail panel ---------- */
+  #detail-panel {
+    position: absolute;
+    top: 0; right: 0;
+    width: 340px;
+    max-width: 90vw;
+    height: 100%;
+    background: var(--panel-bg);
+    border-left: 1px solid var(--border);
+    box-shadow: -4px 0 16px rgba(0,0,0,0.08);
+    transform: translateX(100%);
+    transition: transform .2s ease;
+    z-index: 10;
+    overflow-y: auto;
+  }
+  #detail-panel.open { transform: translateX(0); }
+  #detail-panel .dp-header {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    padding: 16px 18px 8px;
+  }
+  #detail-panel .dp-title { font-size: 17px; font-weight: 700; }
+  #detail-panel .dp-time { font-size: 12px; color: var(--text-sub); margin-top: 4px; }
+  #detail-panel .dp-close {
+    border: none; background: transparent; font-size: 20px; cursor: pointer; color: var(--text-sub); line-height: 1;
+  }
+  #detail-panel .dp-fav {
+    margin: 0 18px 12px;
+    border: 1px solid var(--border);
+    background: #fff;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex; align-items: center; gap: 6px;
+  }
+  #detail-panel .dp-fav.active { border-color: #f2b705; background: #fff9e6; color: #8a6d00; }
+  .cai-badge {
+    margin: 0 18px 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    color: #fff;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .metric-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 0 18px 16px;
+  }
+  .metric {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .metric .m-label { font-size: 11px; color: var(--text-sub); }
+  .metric .m-value { font-size: 15px; font-weight: 700; margin-top: 2px; }
+  .metric .m-unit { font-size: 11px; color: var(--text-sub); font-weight: 400; margin-left: 2px; }
+
+  .dp-section-title {
+    font-size: 13px; font-weight: 700; margin: 4px 18px 8px;
+    color: var(--text-sub);
+  }
+  #chart-wrap { padding: 0 18px 24px; }
+
+  #detail-empty {
+    padding: 40px 18px; text-align: center; color: var(--text-sub); font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>대한민국 미세먼지 지도</h1>
+    <span class="sub">측정소를 클릭하면 실시간 정보를 볼 수 있어요 (현재 더미 데이터)</span>
+  </header>
+
+  <div id="favorites-bar">
+    <span class="label">⭐ 즐겨찾기</span>
+    <div id="fav-cards" style="display:flex; gap:12px;"></div>
+  </div>
+
+  <main>
+    <div id="peninsula-map"></div>
+
+    <div id="legend">
+      <div class="title">통합대기환경지수(CAI)</div>
+      <div class="row"><span class="dot" style="background:var(--grade-good)"></span>좋음</div>
+      <div class="row"><span class="dot" style="background:var(--grade-moderate)"></span>보통</div>
+      <div class="row"><span class="dot" style="background:var(--grade-bad)"></span>나쁨</div>
+      <div class="row"><span class="dot" style="background:var(--grade-verybad)"></span>매우나쁨</div>
+    </div>
+
+    <div id="detail-panel">
+      <div id="detail-empty">지도에서 측정소를 선택하면<br/>상세 정보가 여기에 표시됩니다.</div>
+    </div>
+  </main>
+</div>
+
+<script>
+/* ===================== 더미 측정소 데이터 ===================== */
+const STATIONS = [
+  { id: "nowon",        name: "노원구",     region: "서울", lat: 37.6542, lng: 127.0568 },
+  { id: "gangnam",      name: "강남구",     region: "서울", lat: 37.5172, lng: 127.0473 },
+  { id: "jongno",       name: "종로구",     region: "서울", lat: 37.5729, lng: 126.9794 },
+  { id: "yeongdeungpo", name: "영등포구",   region: "서울", lat: 37.5264, lng: 126.8963 },
+  { id: "suwon",        name: "수원",       region: "경기", lat: 37.2636, lng: 127.0286 },
+  { id: "goyang",       name: "고양",       region: "경기", lat: 37.6584, lng: 126.8320 },
+  { id: "seongnam",     name: "성남",       region: "경기", lat: 37.4201, lng: 127.1262 },
+  { id: "incheon",      name: "인천",       region: "인천", lat: 37.4563, lng: 126.7052 },
+  { id: "chuncheon",    name: "춘천",       region: "강원", lat: 37.8813, lng: 127.7298 },
+  { id: "cheongju",     name: "청주",       region: "충북", lat: 36.6424, lng: 127.4890 },
+  { id: "cheonan",      name: "천안",       region: "충남", lat: 36.8151, lng: 127.1139 },
+  { id: "daejeon",      name: "대전",       region: "대전", lat: 36.3504, lng: 127.3845 },
+  { id: "sejong",       name: "세종",       region: "세종", lat: 36.4801, lng: 127.2891 },
+  { id: "jeonju",       name: "전주",       region: "전북", lat: 35.8242, lng: 127.1480 },
+  { id: "gwangju",      name: "광주",       region: "광주", lat: 35.1595, lng: 126.8526 },
+  { id: "yeosu",        name: "여수",       region: "전남", lat: 34.7604, lng: 127.6622 },
+  { id: "pohang",       name: "포항",       region: "경북", lat: 36.0190, lng: 129.3435 },
+  { id: "daegu",        name: "대구",       region: "대구", lat: 35.8714, lng: 128.6014 },
+  { id: "changwon",     name: "창원",       region: "경남", lat: 35.2280, lng: 128.6811 },
+  { id: "busan",        name: "부산",       region: "부산", lat: 35.1796, lng: 129.0756 },
+  { id: "ulsan",        name: "울산",       region: "울산", lat: 35.5384, lng: 129.3114 },
+  { id: "jeju",         name: "제주",       region: "제주", lat: 33.4996, lng: 126.5312 },
+];
+
+const GRADE_INFO = {
+  good:     { label: "좋음",     color: "#4d9de0" },
+  moderate: { label: "보통",     color: "#2ecc71" },
+  bad:      { label: "나쁨",     color: "#f39c12" },
+  verybad:  { label: "매우나쁨", color: "#e74c3c" },
+};
+
+function gradeFromPm10(pm10) {
+  if (pm10 <= 30) return "good";
+  if (pm10 <= 80) return "moderate";
+  if (pm10 <= 150) return "bad";
+  return "verybad";
+}
+
+function caiScoreFromGrade(grade, pm10) {
+  // 실제 공식 CAI 산출식이 아닌, 데모용 근사치
+  const ranges = { good: [0, 50], moderate: [51, 100], bad: [101, 250], verybad: [251, 400] };
+  const [lo, hi] = ranges[grade];
+  const ratio = Math.min(pm10 / 200, 1);
+  return Math.round(lo + (hi - lo) * ratio);
+}
+
+function rand(min, max) { return Math.random() * (max - min) + min; }
+
+function buildStationData(station) {
+  // 지역별로 살짝 다른 분포를 주어 마커 색상이 다양하게 보이도록 함
+  const baseByRegion = { "서울": 55, "경기": 60, "인천": 65, "충남": 70, "충북": 58 };
+  const base = baseByRegion[station.region] ?? rand(15, 95);
+  const pm10 = Math.max(5, Math.round(base + rand(-25, 40)));
+  const pm25 = Math.max(3, Math.round(pm10 * rand(0.45, 0.65)));
+  const grade = gradeFromPm10(pm10);
+  const cai = caiScoreFromGrade(grade, pm10);
+  const now = new Date();
+  now.setMinutes(0, 0, 0);
+
+  const history = [];
+  let walkPm10 = pm10 + rand(-15, 15);
+  let walkPm25 = pm25 + rand(-8, 8);
+  for (let i = 23; i >= 0; i--) {
+    walkPm10 = Math.max(3, walkPm10 + rand(-8, 8));
+    walkPm25 = Math.max(2, walkPm25 + rand(-5, 5));
+    const t = new Date(now.getTime() - i * 3600 * 1000);
+    history.push({
+      hour: `${String(t.getHours()).padStart(2, "0")}:00`,
+      pm10: Math.round(walkPm10),
+      pm25: Math.round(walkPm25),
+    });
+  }
+  // 마지막 값은 현재 값과 맞춤
+  history[history.length - 1].pm10 = pm10;
+  history[history.length - 1].pm25 = pm25;
+
+  return {
+    ...station,
+    pm10, pm25, grade, cai,
+    o3: +rand(0.01, 0.09).toFixed(3),
+    no2: +rand(0.005, 0.06).toFixed(3),
+    co: +rand(0.2, 1.2).toFixed(1),
+    so2: +rand(0.001, 0.015).toFixed(3),
+    updatedAt: now,
+    history,
+  };
+}
+
+const DATA = {};
+STATIONS.forEach(s => { DATA[s.id] = buildStationData(s); });
+
+/* ===================== 즐겨찾기 (localStorage) ===================== */
+const FAV_KEY = "pm_favorites";
+
+function getFavorites() {
+  try {
+    const raw = localStorage.getItem(FAV_KEY);
+    if (!raw) {
+      const seed = ["nowon"];
+      localStorage.setItem(FAV_KEY, JSON.stringify(seed));
+      return seed;
+    }
+    return JSON.parse(raw);
+  } catch (e) {
+    return ["nowon"];
+  }
+}
+
+function setFavorites(list) {
+  localStorage.setItem(FAV_KEY, JSON.stringify(list));
+}
+
+function toggleFavorite(id) {
+  const list = getFavorites();
+  const idx = list.indexOf(id);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(id);
+  setFavorites(list);
+  renderFavorites();
+  if (currentStationId === id) renderDetailPanel(id);
+}
+
+function renderFavorites() {
+  const favIds = getFavorites();
+  const wrap = document.getElementById("fav-cards");
+  wrap.innerHTML = "";
+  if (favIds.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "fav-card empty";
+    empty.textContent = "즐겨찾기한 측정소가 없습니다. 지도에서 측정소를 선택해 추가해보세요.";
+    wrap.appendChild(empty);
+    return;
+  }
+  favIds.forEach(id => {
+    const s = DATA[id];
+    if (!s) return;
+    const card = document.createElement("div");
+    card.className = "fav-card";
+    card.innerHTML = `
+      <span class="dot" style="background:${GRADE_INFO[s.grade].color}"></span>
+      <div>
+        <div class="name">${s.name}</div>
+        <div class="pm">PM10 ${s.pm10} · PM2.5 ${s.pm25}</div>
+      </div>
+    `;
+    card.addEventListener("click", () => focusStation(id));
+    wrap.appendChild(card);
+  });
+}
+
+/* ===================== 한반도 모양 SVG 지도 (카카오맵 미사용) ===================== */
+let currentStationId = null;
+
+// 남한 실제 해안선(Natural Earth 1:50m, 남한 본토+제주)을 남한 위경도 범위 기준으로
+// SVG viewBox(0 0 300 460) 좌표에 선형 투영해 만든 실제 지형 기반 좌표계.
+const PROJ = { lngMin: 125.9, lngMax: 129.7, latMin: 33.0, latMax: 38.7, x0: 25, x1: 275, y0: 20, y1: 440 };
+
+function projectLatLng(lat, lng) {
+  const x = PROJ.x0 + (lng - PROJ.lngMin) / (PROJ.lngMax - PROJ.lngMin) * (PROJ.x1 - PROJ.x0);
+  const y = PROJ.y0 + (PROJ.latMax - lat) / (PROJ.latMax - PROJ.latMin) * (PROJ.y1 - PROJ.y0);
+  return { x, y };
+}
+
+// 17개 시/도 경계(통계청 2018 행정구역 경계 간략화)를 같은 좌표계로 투영해둔 실제 지형 데이터
+const REGIONS = [
+  { name: "서울", cx: 94.7, cy: 103.3, path: "M98.8,93.7L103.7,94.5L104.3,104.3L109,102.4L107.1,110L100.9,113.7L99.5,111L91,113.3L88.8,108.8L85.2,110.3L85.7,105.4L81.9,104.4L84.2,100.8L89.2,102.7L90.8,101.8L91.1,97.4L93.9,96.7L95.7,98.7L98.8,93.7Z" },
+  { name: "부산", cx: 230.4, cy: 279.9, path: "M226.3,288.9L226.1,284.8L224.5,287.2L224.7,284.5L222.1,286.8L222.4,283.8L221.3,286.8L218.3,286.6L218.1,283.1L215.4,280.9L219.7,280.2L220.8,281.5L220.8,277.3L228.3,275.6L230,272.3L236.1,270.2L237.8,266.7L236.7,265.4L240.7,266.7L242,264L246.4,264.1L249.1,268.8L246.4,269L243.7,278.9L241,281.2L236.8,281.3L236.1,285.9L233.3,283.1L230,288.7L229.1,286.3L229.4,289L227.2,288.4L226.6,290.2L226.3,288.9Z" },
+  { name: "대구", cx: 198.7, cy: 231.3, path: "M209,217.8L212.3,220.9L213.2,228.2L210.6,229.5L210.4,233.2L208.1,234.4L208.6,238.8L204.2,240.9L203.4,238.2L200.3,238.3L197.9,240.1L196.5,245.5L187.7,247.8L189.6,245.5L186.3,240.7L191.6,240.7L188.4,236.5L190.8,233L194.9,232.5L192.8,230.2L188.4,229.8L189.4,226.3L193,223.1L194.5,223.7L193.9,226.3L196.2,227.3L198.4,223.5L197.9,220.4L199.6,221.8L203.9,218.5L209,217.8Z" },
+  { name: "인천", cx: 74.5, cy: 110.4, path: "M74.7,98.3L79.3,101.7L83.8,102.4L80.4,107.8L82.9,111.9L79.1,117.1L76.6,116.8L74.6,119.9L69.8,120.4L69.9,119.1L74.6,119L70.9,114.6L73.5,114.4L70.5,111.2L72.7,111.5L70.8,110.3L73.7,108.6L71.3,108.6L71.5,104.4L69.4,101.9L74.7,98.3Z" },
+  { name: "광주", cx: 85.8, cy: 281.5, path: "M81.8,273.7L81.2,275.3L84.5,276.5L92.7,274L95.4,279.4L98.8,279.9L96.6,285.7L94.1,287.3L92.2,285.9L87.9,286.8L84.6,288.9L81.3,288.3L82,286.5L79.8,284.3L75.5,284.9L74.6,278.4L78.8,277L81.8,273.7Z" },
+  { name: "대전", cx: 124, cy: 192.4, path: "M123.6,182.9L123.8,185.3L126.6,185.8L129.2,183.8L130.3,188.7L131.9,187.7L134.2,189.6L131.9,190.4L129.8,201.4L127.4,204.1L124.2,203.3L121.9,198.9L119.3,205.5L115.9,201.6L116.6,199.4L113.6,197.5L115.9,188.4L119.8,187.2L121.1,183L123.6,182.9Z" },
+  { name: "울산", cx: 244.7, cy: 253.1, path: "M239.4,239.9L245.8,241L246,244.4L248.3,245.2L252,242.6L258.5,244.7L259.5,249.5L258.2,256.4L255.8,257.9L253.7,253L254.5,255.5L252.8,255.5L254.7,257.4L253.2,259.2L250.7,256.9L253.5,260.9L251.7,263.9L252.7,266.4L249.2,268.5L246.4,264.1L242.2,264.1L243.4,262.6L241.9,260.3L239.8,260.8L232.6,253.4L229.7,254.1L227.1,251.6L230.2,249.6L230.5,247.4L229.1,246.9L230.3,245.8L234.3,245.2L234.4,241.2L239.4,239.9Z" },
+  { name: "세종", cx: 114.3, cy: 176.4, path: "M108.7,165.1L117.3,168.4L115.5,171.8L117.1,175.8L122.2,177.1L124,179.4L124.4,182.4L121.1,183L119,187.8L113.9,189L110.5,186.6L108.6,181.2L111,176.3L107.6,174.3L108,168L105.8,166.8L108.7,165.1Z" },
+  { name: "경기", cx: 97.3, cy: 109.7, path: "M80.4,142.5L81.4,141.2L75.9,136.6L76.3,134.7L75,135.1L77.4,134.1L74.3,133.9L75.7,131.3L74.3,131.8L75.1,128.8L73.2,124.1L75.1,123.7L73,124.1L75.1,123.7L76.1,126.2L81.3,126.5L83.1,128.3L84.5,123.6L86.7,124.9L75.8,121L72.1,122.1L69.6,123.7L73.9,125.2L74.5,130.7L73.5,129.3L72.8,130.3L72.4,127.9L70.3,128.1L72.1,129.8L70.7,130.6L71.1,128.9L69.5,129L68.6,131L67.2,128.7L69,127.8L68.4,125.6L66.6,124L68.7,124.8L69.2,123.3L77,120.6L80.5,115.9L83.7,116.3L80.9,115.7L82.9,111.9L80.4,109.4L82,104.4L85.7,105.4L85.2,110.3L88.8,108.8L91,113.3L97.6,110.8L99.5,111L100.9,113.7L107.7,109.2L106.6,107.7L109.4,105.1L109,102.4L104.3,104.3L103.7,94.5L99.2,93.6L95.7,98.7L93.9,96.7L91.1,97.4L90.8,101.8L87.7,103.1L84.4,100.7L83.8,102.4L81.1,102.5L74.6,98.2L72.8,100.9L68.4,101L65.7,88L70.6,89.2L75.2,87.7L75,83.1L77.1,81.4L75.8,81.2L75.7,74.9L85.3,71.4L87.9,69.2L88.4,63.5L91.1,61.4L95.2,61.5L94,59.6L96.2,54.8L97.7,55.3L104.2,50.9L104.8,54.1L108.1,54L111.7,61.3L116,58.1L115.5,62.4L118.5,64.6L125.7,63.1L127.7,70.6L132.9,71.5L133.2,74L137,74.9L137.3,80.6L131.9,83.9L133.2,89.3L130.7,92.2L134.3,92L132.8,98L134.2,99L137.3,97.3L143.9,102.1L149.6,102.1L153.2,104.7L147.4,108.2L150.1,110.6L150.3,113.7L147.3,118.2L146.5,129.5L143.1,134.9L138.7,133.8L139.2,137.6L136.5,138.8L137.2,140.2L135.4,139.7L134,142.2L128.2,141.3L126.8,144.5L123.2,145.5L123.6,147.9L116.8,150.3L116.4,153.1L107.1,147.4L91.4,152.5L85.7,145.9L83.5,145.7L83.9,143.3L80.4,142.5Z" },
+  { name: "강원", cx: 175.7, cy: 96.6, path: "M210.9,69.8L221.1,84.3L232.6,95.5L231.9,98.4L236.5,102.5L236.5,105.8L238.8,108.6L237.1,109.1L238.5,108.6L241.3,111.6L241.9,114.6L245.9,117.3L246.7,121.6L252.4,127.9L251.5,132.4L252.9,134.5L246.8,136.6L243.8,139.8L244.7,142.4L241.1,142.2L235.2,137.9L232.9,140.5L223.8,138.5L222.1,142L214.4,138.5L212.5,143.2L204.1,138.8L198.6,138.7L195.8,136L191.1,137.7L188.4,133.6L182.6,135.4L180.6,133.4L184.9,129.3L180.7,129.9L176.8,126.9L174,129.5L171.4,128L170,130.3L165.5,131.3L164.4,127.2L161.8,126.2L158.3,128.2L158.8,132.3L156.6,134.2L148.5,134.2L146.3,130L146.7,123.3L147.9,122.9L147.3,118.2L150.3,113.4L150.1,110.6L147.3,108.6L153.2,104.6L149.6,102.1L143.9,102.1L137.3,97.3L134.2,99L132.8,98L134.3,92L130.7,92.2L133.2,89.3L131.9,83.9L137.3,80.6L137,74.9L133.2,74L132.9,71.5L127.7,70.6L125.7,63.1L118.5,64.6L115.5,62.4L116,58.1L111.7,61.3L108.1,54L104.9,54.2L103.6,50.8L106.5,48.3L113.3,47L117.2,48.5L122.5,46.7L130.1,49.5L135.3,46.8L141.5,47.8L148.9,45.9L151.4,49.2L159.5,49L163.3,51.3L164.4,48.4L173.6,46.3L181.8,39.4L183.8,33.8L183.5,27.8L186.7,26.4L202.8,55.8L201.5,57.4L203.6,58.2L203.3,60.8L210.9,69.8Z" },
+  { name: "충북", cx: 154.3, cy: 164.7, path: "M117.8,165.6L119.7,165.2L119.4,163.5L125,162.8L123.1,159.4L117.6,155.6L116.8,150.3L123.6,147.9L123.2,145.5L126.8,144.5L128.2,141.3L134,142.2L135.4,139.7L137.2,140.2L136.5,138.8L139.2,137.6L138.6,133.9L142.7,135.3L146.3,129.4L149.3,134.7L154.6,133.2L156.6,134.2L158.8,132.3L158,128.7L161.2,126.4L164.4,127.2L165.5,131.3L170,130.3L171.4,128L174,129.5L176.8,126.9L180.7,129.9L184.9,129.3L180.6,133.4L182.6,135.4L188.4,133.6L191.1,137.7L195.8,136L198.6,138.7L204.1,138.8L206.1,140.4L204.8,142.3L201.5,142L199.6,145.5L192.2,150.6L191.1,154.4L192.7,156.5L190.8,159.2L184,158.8L179.1,154.7L178.8,156.7L177,156.6L177.4,159.1L172.5,157.5L168.9,160.2L167.2,158.7L165.3,163.9L167.8,166.8L160.5,164.6L158.4,168.1L154.9,168.7L158.7,170L158.2,174.6L155,170.6L153.1,172.2L153.6,173.9L149.8,174.7L156.8,180.1L154.1,189.9L156,192.7L152.7,196.1L153.4,198.8L156.9,196.7L160.5,200.4L164.9,199.2L167,204.1L161.7,204.3L163,207.5L160.6,213.8L155.1,217.3L153.2,216L147.5,218L143.4,216.3L142.7,214.3L140.8,216.1L136.1,209L136.7,202.9L133.2,202.3L132.6,200.4L129.8,201.4L130.3,193.9L131.9,190.4L134.2,189.5L131.9,187.7L130.3,188.7L129.2,183.8L127.3,185.8L123.8,185.3L123.8,179L117.1,175.8L115.5,171.8L117.5,169.6L116.1,168L117.8,165.6Z" },
+  { name: "충남", cx: 81.5, cy: 177.9, path: "M77.3,145.2L83.1,147.1L85.3,152.9L88.2,154.1L107.8,147.5L115.4,151.8L119.5,156L119.3,157.7L123.8,160.1L125,163.1L119.4,163.5L119.7,165.2L116.1,168.1L108.5,164.9L105.8,166.7L108,168L107.6,174.3L111,176.3L108.6,181.5L110.5,186.6L113.9,189L115.9,188.3L113.6,197.5L116.6,199.4L115.9,201.6L119.3,205.5L121.9,198.9L126.4,204.6L132.6,200.4L133.2,202.3L136.7,202.9L136.1,209L139.4,213.9L137.8,218.9L132.5,215.9L132.7,219.2L130.9,220.4L127.4,220.2L126,216.8L123.5,218.2L119.6,209.3L114,210.6L113.7,212.8L111.3,211.5L106.4,212.5L105.4,214.3L101.4,212.4L100.3,208.2L95,207.4L89.7,209.1L88.5,214.5L80.8,217L80,218.9L75.4,218.6L75.6,216.6L72.3,213.3L74,212L66.8,207.9L64.1,209.1L67.6,199.7L64.8,194.5L68.4,192.9L63.1,190.6L64.2,187.6L66.6,186.5L64.2,186.9L62,175.7L55.6,172.8L50.8,175.9L51.4,171.8L48.8,168.1L50,165.2L47,166L44.5,169.3L41.8,169L42.5,166.1L46.3,165.9L42.5,163.1L40.8,163.4L41.6,164.9L39.5,166.8L40.4,163.7L38.9,162L41.2,160.7L41.4,156.6L43.8,158.9L44.6,155.7L43.2,153.8L44.9,152.3L50.8,152.6L50.3,148L51.6,146.8L51.3,151.2L53.3,153.6L51,156.1L52.4,157.5L50.2,158.1L50.5,160.1L53.8,158.8L52.5,157L53.5,155.3L55.6,157.8L55.6,154.3L60,152.4L58.2,151.2L59.1,149.9L57.2,150.7L53.5,148.1L57.1,147.6L53.2,146.2L55,144.4L59.3,143.8L61.6,145.3L64.5,140.5L73,145.1L77.3,145.2Z" },
+  { name: "전북", cx: 101.1, cy: 240.2, path: "M97.1,208.1L100.3,208.2L101.4,212.4L105.4,214.3L106.4,212.5L111.3,211.5L113.7,212.8L114,210.6L119.6,209.3L122.1,217.3L123.8,218.3L126,216.8L127.4,220.2L132.4,219.6L132.3,215.9L137.8,218.9L137.5,217.1L139.5,216.6L138.4,214L141.1,216.2L142.7,214.3L143.4,216.3L147.5,218L153.2,216L155.1,217.3L157.3,222.7L155.8,225.4L151,229.7L146.3,230.4L144.7,233.9L141,236.3L140.9,240.3L138.2,244.9L139.2,247.1L135.8,251.8L138.7,253.1L140.3,256.7L139.2,258.6L141.7,259.9L137.5,265.6L137.2,269.2L135.4,269.9L128.3,265.7L125.7,266.2L122.8,270.3L120.8,268.9L114.2,269.6L112.7,268L110.8,269.4L109.6,267.8L104.3,270.6L100.2,268.9L102,265.7L99.1,263.2L100.8,261.3L99.7,258.3L97.3,258.6L95.8,263.2L93.1,263.6L90.6,259.6L85.4,256.8L80.1,259.5L81.2,261.9L79.1,263.2L79,265.7L75.4,266.7L74,269.1L70,268.3L70.1,270.5L66.4,269.9L63,264.2L63.9,262.2L59.8,260.6L63.5,254.1L64.3,255.1L68.3,252.6L70.8,253.6L73.2,250.3L76.1,252.3L74.9,249.4L65,250L61.8,247.7L61.7,245.6L68.2,241.2L63.1,232.7L69,242.1L72.9,237.5L73.1,233.7L78.1,234L76,227.1L71.8,227.3L72.2,223.4L70.6,222.8L70.3,226.1L70.3,224.8L68.7,225.9L68.7,223.6L66.7,223.8L64.4,231.1L61.1,233.2L60.6,231.6L63.9,230.9L66.1,225.3L65.3,220.8L80.1,220L80.8,217L88.7,214.3L90.1,208.7L97.1,208.1Z" },
+  { name: "전남", cx: 90.1, cy: 302.6, path: "M90.2,332.7L88.8,332.9L89.6,335.2L84.8,331.8L83.4,332.4L82.8,321.1L82,329.5L80.2,330.4L81.3,331.5L72.1,336.7L71.4,343.1L68.3,342.6L66,344.8L65.8,339.7L62.2,339.9L64.3,337.9L63.6,336.2L65.6,335.8L64.9,333.8L63.2,334.9L61.6,333.3L63,333.2L61.5,330.9L62.6,329L60.7,327.9L61.9,327.1L58.9,325.2L57,327.1L56.8,324.9L52.2,324.5L52.2,323L48.6,321.2L50.9,320L48.4,317.4L50.4,310.5L53.5,311.8L55.4,315.2L57.2,312.6L55.3,311.6L56.5,309.8L61.2,308.6L54.6,307.6L58.7,304.2L57,301.6L58.2,299.2L56.2,292.7L55.8,298.5L51.8,297.9L52.7,296.8L51,295.2L52.1,293.5L53.1,295.1L55.2,293.8L53.4,293.1L57.3,290.8L56.7,289L54.8,289.8L52.8,286L51.3,289.5L50.2,288L48.7,288.7L49.6,290.2L48,291.8L46.5,291.2L46.9,288.7L42.2,287.7L41.9,285.9L44.1,284.3L48.6,285.7L48.8,281.9L52.8,283.2L54.4,280.9L53.4,285.8L54.7,285.2L54.2,287L55.9,288.1L57.3,286.3L56.9,287.8L58.5,288L57.3,289.5L59.7,290.6L61.7,287.2L60.2,286.4L62.1,285.1L59.3,284.7L55.2,280.2L56.4,277L53.8,278.6L54.1,276.9L51.1,276.3L54.4,272.5L53.3,271.9L56,271.7L57.7,265.4L61.1,266.9L58.5,264.9L58.6,260.7L62.9,261L66.1,269.6L70.1,270.5L70,268.3L74,269.1L75.4,266.7L79,265.7L79.1,263.2L81.2,261.9L80.1,259.5L85.4,256.8L90.6,259.6L93.1,263.6L95.8,263.2L97.3,258.6L99.7,258.3L100.8,261.3L99.1,263.2L102,265.7L100.2,268.9L104.3,270.6L109.6,267.8L110.8,269.4L112.7,268L114.2,269.6L120.8,268.9L122.8,270.3L126.1,265.9L130.4,266.2L135.4,269.9L138,278.6L149.1,291.3L146.9,295.4L147.9,297.5L146.3,295.6L143.1,298.6L141.5,297.7L139.4,301.2L138.4,299.8L140.6,299.3L135.4,298.6L137.7,300.4L136.2,301.9L139.2,305.3L143.1,302.6L148.4,303L147,312L143.3,313.2L140.7,310.6L139.7,314.3L137.7,314.2L139.8,320.1L136.3,318.3L135.6,319.9L133.8,317.8L133.7,315.2L135.6,315L133.4,313.8L136.5,311.2L133.9,306.7L131.8,306.6L133.1,304.1L131.4,301.6L129.7,301.8L129.3,304.3L120.6,304.5L125.5,306.4L123.3,307.6L123.9,309.8L121.9,311.7L125.5,316.7L129.6,318.5L127.5,318.7L130,319.8L130.8,322.7L129.4,324.1L123.6,322.9L123.4,325.1L126.2,325.8L125.7,328.5L122.1,329.2L122.8,330.7L119.7,330.3L118.3,332.2L119.6,333.5L117.4,333.2L114.2,327.9L106.4,327.8L104.8,326L107.2,322.1L108.7,322.5L110.2,318.4L112.4,318.1L113.9,313.9L115.9,313.4L115.6,316.6L118,317.4L120,314.1L118.9,310.9L114.5,312.4L113.4,310.3L109.7,315L105.5,314.6L99.2,320.1L94.6,319.8L98,321.5L96,323.9L97.8,324.3L95,329.6L96,331.6L93.7,330.7L93.3,333.4L90.2,332.7Z" },
+  { name: "경북", cx: 202.8, cy: 201.9, path: "M256.5,153.2L260.4,162.3L260.2,167.5L256.1,172.9L258.8,181.5L253.6,197.6L253.4,204.4L257.9,211.8L253.5,215.3L254.3,216.8L257.3,216.7L255,217.6L256.8,217.3L256.2,218.6L258.7,219.6L265.6,212.6L267.4,217.7L263.1,224.1L264.1,228.7L258.5,244.7L252,242.6L248.3,245.2L246,244.4L245.8,241L238.5,239.2L234,241.6L234.1,245.4L232,244.7L227.8,247.8L223.4,245.4L214.8,250.9L208.5,248.8L201.4,249.3L198.5,246.7L197.9,240.1L201.3,238.2L203.4,238.2L204.2,240.9L208.1,239.5L208.1,234.4L210.4,233.2L210.6,229.5L213.1,228.8L212.3,220.9L209,217.8L203.9,218.5L199.6,221.8L197.9,220.4L198.4,223.5L196.2,227.3L193.9,226.3L194.5,223.7L193,223.1L189.4,226.3L188.4,229.8L192.8,230.2L194.9,232.5L190.8,233L188.4,236.5L191.6,240.7L186.3,240.7L189.6,245.5L187.7,247.6L186.2,245L183.3,244.3L178.6,245.5L173.8,244.5L176.6,242.2L176.5,239.8L173.6,234.9L171.6,234.5L171.3,232L167.7,230.6L163.9,231.6L162.1,229.4L158.3,229.6L157.9,226.8L155.6,226.8L155.4,224.2L157.3,222.7L155,217.3L160.6,213.8L163,207.5L161.7,204.3L167,204.1L164.9,199.2L160.5,200.4L156.9,196.7L153.4,198.8L152.7,196.1L156,192.7L154.1,189.9L156.8,180.1L149.7,175.1L153.6,173.9L153.1,172.2L155,170.6L158.2,174.6L158.7,170L154.9,168.7L158.4,168.1L160.5,164.6L167.8,166.8L165.3,163.9L167.2,158.7L168.9,160.2L172.5,157.5L177.4,159.1L177,156.6L178.8,156.7L179.1,154.7L184,158.8L190.8,159.2L192.7,156.5L191.1,154.4L192.2,150.6L199.6,145.5L201.5,142L204.8,142.3L206.1,140.4L212.7,143.2L214.4,138.5L222.1,142L223.8,138.5L232.9,140.5L235.6,137.9L241.1,142.2L244.7,142.4L243.8,139.8L251.3,134.4L253,134.6L253.9,138L257.3,141L255.9,143L256.5,153.2Z" },
+  { name: "경남", cx: 187.5, cy: 275.8, path: "M193.5,286L194.7,286.9L187.1,289.1L188.3,289.9L187.3,291.4L188.7,291.4L188.4,290L194.1,287.1L194.9,288.8L193.3,289.2L196.1,291.1L193.9,293.5L190,293L192.4,295L190.9,302L192.1,299L194.4,300.7L191.8,304.6L187.6,304.2L190.8,302.9L188.2,300.7L186.8,302.2L182.7,300L186.5,299.4L184.2,295.4L181.2,300L179.4,296.8L176.1,297.3L176.4,300.5L173.4,299.3L171.9,300.9L169.9,300L171.2,298.3L166.9,298L165.1,295.8L166.5,294.9L166.7,286.6L164.5,290.6L163.9,289L161.6,290.2L164.4,291.9L163.6,294L160.6,293L159.3,294.2L158.1,291.6L156.4,295.9L152.7,295.4L150,298.3L147.3,295.1L149.1,292L147.9,288.9L138,278.6L137.6,273.5L135.3,270.8L138.2,268.1L137.5,265.6L141.7,259.9L139.2,258.6L140.3,256.7L138.7,253.1L135.8,251.8L139.2,247.1L138.2,244.9L140.9,240.3L141,236.3L144.7,233.9L146.3,230.4L151,229.7L155.6,225.6L156.1,227.3L157.9,226.8L158.3,229.6L171,231.8L176.4,239.3L176.6,242.2L173.8,244.5L178.6,245.5L183.3,244.3L186.2,245L188,247.9L196.5,245.5L197.9,242.3L198.5,246.7L202.8,249.9L206.5,248.6L214.8,250.9L219.2,248.8L221.1,245.8L229.1,246.9L230.4,249.2L227.1,251.3L228.6,253.7L232.6,253.4L238.1,259.6L241.9,260.3L243.3,262.3L240.7,266.7L236.7,265.4L237.8,266.7L236.3,270L230,272.3L228.3,275.6L221,277.1L220.8,281.5L219.7,280.2L215.4,280.9L218.6,284.3L216.5,286.9L214.6,286.6L216,285.4L214.8,284.2L213.4,284.9L214.8,285.4L213.5,288.2L212.1,285.3L208.9,285.5L208.6,281.7L207,283.9L205.7,281.5L203.1,282.5L201.9,277.9L204.8,276.4L200.3,279L202.5,282.1L200.8,282.9L202.5,282.8L201.7,283.8L204.5,286.5L202.8,287.2L204.9,287.6L200.9,288.7L202.4,287.5L200.2,287.7L201.5,285.9L199.1,285.8L198.5,283.7L197.3,285.4L192.9,284.9L193.5,286Z" },
+  { name: "제주", cx: 74.7, cy: 411.3, path: "M90.9,402L91,404.7L93.8,406.1L92.3,406.8L93.2,408.4L91.8,408L87.4,416.5L80.6,419.5L62.9,423.6L61.6,422.2L53.3,422.2L49.4,425.7L42.3,418.9L42.7,414.5L52.1,405.4L81.7,398.3L86,398.8L90.9,402Z" },
+];
+
+let selectedRegion = null;
+
+function renderMap() {
+  const container = document.getElementById("peninsula-map");
+
+  const regionShapes = REGIONS.map(r =>
+    `<path class="region" data-region="${r.name}" d="${r.path}"><title>${r.name}</title></path>`
+  ).join("");
+  const regionLabels = REGIONS.map(r =>
+    `<text class="region-label" x="${r.cx}" y="${r.cy}" text-anchor="middle">${r.name}</text>`
+  ).join("");
+
+  const dots = STATIONS.map(station => {
+    const { x, y } = projectLatLng(station.lat, station.lng);
+    const color = GRADE_INFO[DATA[station.id].grade].color;
+    return `<circle class="station-dot" id="marker-${station.id}" data-id="${station.id}" data-region="${station.region}"
+              cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="${color}"><title>${station.name} (${DATA[station.id].grade})</title></circle>`;
+  }).join("");
+
+  container.innerHTML = `
+    <svg viewBox="0 0 300 460" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="seaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#dbeafe"/>
+          <stop offset="100%" stop-color="#eaf2fb"/>
+        </linearGradient>
+        <filter id="landShadow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#3a5a40" flood-opacity="0.25"/>
+        </filter>
+      </defs>
+      <rect x="0" y="0" width="300" height="460" fill="url(#seaGrad)"/>
+      <g id="regions" filter="url(#landShadow)">${regionShapes}</g>
+      <g id="regionLabels">${regionLabels}</g>
+      <g id="markers">${dots}</g>
+    </svg>
+  `;
+
+  container.querySelectorAll(".region").forEach(el => {
+    el.addEventListener("click", () => selectRegion(el.dataset.region));
+  });
+  container.querySelectorAll(".station-dot").forEach(dot => {
+    dot.addEventListener("click", e => {
+      e.stopPropagation();
+      focusStation(dot.dataset.id);
+    });
+  });
+}
+
+// 지역(시/도)을 먼저 클릭해 선택하면 그 지역 측정소만 도드라지게 보여준다.
+// 수도권처럼 측정소 점이 촘촘히 몰린 곳에서 원하는 측정소를 고르기 쉽게 하기 위함.
+function selectRegion(name) {
+  selectedRegion = selectedRegion === name ? null : name;
+
+  document.querySelectorAll(".region").forEach(el => {
+    el.classList.toggle("selected", el.dataset.region === selectedRegion);
+  });
+  document.querySelectorAll(".station-dot").forEach(dot => {
+    dot.classList.toggle("dimmed", selectedRegion !== null && dot.dataset.region !== selectedRegion);
+  });
+
+  if (!selectedRegion) {
+    closeDetailPanel();
+  } else if (!currentStationId || DATA[currentStationId].region !== selectedRegion) {
+    showRegionPrompt(selectedRegion);
+  }
+}
+
+function showRegionPrompt(regionName) {
+  currentStationId = null;
+  document.querySelectorAll(".station-dot.selected").forEach(el => el.classList.remove("selected"));
+  const panel = document.getElementById("detail-panel");
+  panel.innerHTML = `
+    <div class="dp-header">
+      <div class="dp-title">${regionName}</div>
+      <button class="dp-close" id="dp-close-btn">&times;</button>
+    </div>
+    <div id="detail-empty">이 지역의 측정소(점)를 클릭하면<br/>상세 정보가 표시됩니다.</div>
+  `;
+  panel.classList.add("open");
+  document.getElementById("dp-close-btn").addEventListener("click", () => {
+    selectedRegion = null;
+    document.querySelectorAll(".region.selected").forEach(el => el.classList.remove("selected"));
+    document.querySelectorAll(".station-dot").forEach(dot => dot.classList.remove("dimmed"));
+    closeDetailPanel();
+  });
+}
+
+function focusStation(id) {
+  const s = DATA[id];
+  if (!s) return;
+  selectedRegion = s.region;
+  document.querySelectorAll(".region").forEach(el => {
+    el.classList.toggle("selected", el.dataset.region === selectedRegion);
+  });
+  document.querySelectorAll(".station-dot").forEach(dot => {
+    dot.classList.toggle("dimmed", dot.dataset.region !== selectedRegion);
+    dot.classList.remove("selected");
+  });
+  const dot = document.getElementById(`marker-${id}`);
+  if (dot) dot.classList.add("selected");
+  renderDetailPanel(id);
+}
+
+/* ===================== 상세 패널 ===================== */
+let trendChart = null;
+
+function renderDetailPanel(id) {
+  currentStationId = id;
+  const s = DATA[id];
+  const panel = document.getElementById("detail-panel");
+  const grade = GRADE_INFO[s.grade];
+  const isFav = getFavorites().includes(id);
+  const timeStr = s.updatedAt.toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+  panel.innerHTML = `
+    <div class="dp-header">
+      <div>
+        <div class="dp-title">${s.name} <span style="font-size:12px;color:var(--text-sub);font-weight:400;">(${s.region})</span></div>
+        <div class="dp-time">측정시각 ${timeStr} 기준</div>
+      </div>
+      <button class="dp-close" id="dp-close-btn">&times;</button>
+    </div>
+    <button class="dp-fav ${isFav ? "active" : ""}" id="dp-fav-btn">${isFav ? "★ 즐겨찾기 해제" : "☆ 즐겨찾기 추가"}</button>
+    <div class="cai-badge" style="background:${grade.color}">CAI ${s.cai} · ${grade.label}</div>
+    <div class="metric-grid">
+      <div class="metric"><div class="m-label">PM10 (미세먼지)</div><div class="m-value">${s.pm10}<span class="m-unit">㎍/㎥</span></div></div>
+      <div class="metric"><div class="m-label">PM2.5 (초미세먼지)</div><div class="m-value">${s.pm25}<span class="m-unit">㎍/㎥</span></div></div>
+      <div class="metric"><div class="m-label">오존 (O3)</div><div class="m-value">${s.o3}<span class="m-unit">ppm</span></div></div>
+      <div class="metric"><div class="m-label">이산화질소 (NO2)</div><div class="m-value">${s.no2}<span class="m-unit">ppm</span></div></div>
+      <div class="metric"><div class="m-label">일산화탄소 (CO)</div><div class="m-value">${s.co}<span class="m-unit">ppm</span></div></div>
+      <div class="metric"><div class="m-label">아황산가스 (SO2)</div><div class="m-value">${s.so2}<span class="m-unit">ppm</span></div></div>
+    </div>
+    <div class="dp-section-title">최근 24시간 추이</div>
+    <div id="chart-wrap"><canvas id="trend-chart" height="180"></canvas></div>
+  `;
+  panel.classList.add("open");
+
+  document.getElementById("dp-close-btn").addEventListener("click", closeDetailPanel);
+  document.getElementById("dp-fav-btn").addEventListener("click", () => toggleFavorite(id));
+
+  const ctx = document.getElementById("trend-chart").getContext("2d");
+  if (trendChart) trendChart.destroy();
+  trendChart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: s.history.map(h => h.hour),
+      datasets: [
+        {
+          label: "PM10",
+          data: s.history.map(h => h.pm10),
+          borderColor: "#2f6fed",
+          backgroundColor: "rgba(47,111,237,0.08)",
+          tension: 0.3,
+          pointRadius: 0,
+          borderWidth: 2,
+        },
+        {
+          label: "PM2.5",
+          data: s.history.map(h => h.pm25),
+          borderColor: "#e74c3c",
+          backgroundColor: "rgba(231,76,60,0.08)",
+          tension: 0.3,
+          pointRadius: 0,
+          borderWidth: 2,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: "top", labels: { boxWidth: 10, font: { size: 11 } } } },
+      scales: {
+        x: { ticks: { maxTicksLimit: 6, font: { size: 10 } } },
+        y: { beginAtZero: true, ticks: { font: { size: 10 } } },
+      },
+    },
+  });
+}
+
+function closeDetailPanel() {
+  document.getElementById("detail-panel").classList.remove("open");
+  currentStationId = null;
+  selectedRegion = null;
+  document.querySelectorAll(".region.selected").forEach(el => el.classList.remove("selected"));
+  document.querySelectorAll(".station-dot").forEach(dot => dot.classList.remove("dimmed", "selected"));
+}
+
+/* ===================== 초기화 ===================== */
+renderFavorites();
+renderMap();
+</script>
+</body>
+</html>

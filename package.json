@@ -1,0 +1,12 @@
+{
+  "name": "misemunji-map-pipeline",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "collect": "node scripts/collect.mjs",
+    "seed-stations": "node scripts/seed-stations.mjs"
+  },
+  "dependencies": {
+    "proj4": "^2.11.0"
+  }
+}
