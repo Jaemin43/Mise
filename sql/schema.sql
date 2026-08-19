@@ -38,3 +38,18 @@ create or replace view latest_measurements as
 select distinct on (station_name) *
 from measurements
 order by station_name, measured_at desc;
+
+-- 프론트엔드(브라우저의 anon 공개 키)가 읽기 전용으로만 접근하도록 RLS 설정.
+-- 쓰기는 GitHub Actions가 service_role 키로만 수행하며, service_role은 RLS를 우회한다.
+alter table stations enable row level security;
+alter table measurements enable row level security;
+
+drop policy if exists "Allow public read access" on stations;
+create policy "Allow public read access" on stations
+  for select using (true);
+
+drop policy if exists "Allow public read access" on measurements;
+create policy "Allow public read access" on measurements
+  for select using (true);
+
+grant select on stations, measurements, latest_measurements to anon;

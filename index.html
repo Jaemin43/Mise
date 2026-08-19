@@ -224,7 +224,7 @@
 <div id="app">
   <header>
     <h1>대한민국 미세먼지 지도</h1>
-    <span class="sub">측정소를 클릭하면 실시간 정보를 볼 수 있어요 (현재 더미 데이터)</span>
+    <span class="sub" id="data-status">측정소를 클릭하면 실시간 정보를 볼 수 있어요 (데이터 불러오는 중…)</span>
   </header>
 
   <div id="favorites-bar">
@@ -341,7 +341,103 @@ function buildStationData(station) {
 }
 
 const DATA = {};
-STATIONS.forEach(s => { DATA[s.id] = buildStationData(s); });
+STATIONS.forEach(s => { DATA[s.id] = buildStationData(s); }); // 실데이터 로딩 전 임시 표시값
+
+/* ===================== 실시간 데이터 연동 (Supabase) ===================== */
+// SUPABASE_ANON_KEY는 공개(anon) 키로, RLS(읽기 전용 정책)가 걸려 있으면 브라우저에 노출돼도 안전합니다.
+const SUPABASE_URL = "https://nmzrkcwcjpabercgrkrn.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_e2YQNugWqQvPQ4NJOlUDeg_kdskZJED";
+
+async function sbFetch(path) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
+  });
+  if (!res.ok) throw new Error(`Supabase 조회 실패 (${res.status})`);
+  return res.json();
+}
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// STATIONS는 대표 22개 지점의 위/경도만 갖고 있고, 실제 측정소 이름은 에어코리아 원본과 다를 수 있어
+// Supabase의 실제 측정소 중 가장 가까운 곳을 찾아 매칭한다.
+function nearestStation(lat, lng, stations) {
+  let best = null, bestDist = Infinity;
+  for (const st of stations) {
+    const d = haversineKm(lat, lng, st.lat, st.lng);
+    if (d < bestDist) { bestDist = d; best = st; }
+  }
+  return best;
+}
+
+async function loadRealData() {
+  const stations = await sbFetch("stations?select=station_name,lat,lng");
+  if (stations.length === 0) throw new Error("stations 테이블이 비어 있습니다. seed-stations 워크플로를 먼저 실행하세요.");
+
+  const stationMatch = {};
+  STATIONS.forEach(s => {
+    stationMatch[s.id] = nearestStation(s.lat, s.lng, stations)?.station_name;
+  });
+
+  const names = [...new Set(Object.values(stationMatch).filter(Boolean))];
+  const inList = names.map(n => `"${n}"`).join(",");
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const rows = await sbFetch(
+    `measurements?station_name=in.(${inList})&measured_at=gte.${since}&order=measured_at.asc` +
+    `&select=station_name,measured_at,pm10,pm25,o3,no2,co,so2`
+  );
+
+  const byStation = {};
+  rows.forEach(r => { (byStation[r.station_name] ??= []).push(r); });
+
+  let matched = 0;
+  STATIONS.forEach(s => {
+    const list = byStation[stationMatch[s.id]];
+    if (!list || list.length === 0) return;
+    matched++;
+    const latest = list[list.length - 1];
+    const grade = gradeFromPm10(latest.pm10 ?? 0);
+    DATA[s.id] = {
+      ...s,
+      pm10: latest.pm10 ?? 0,
+      pm25: latest.pm25 ?? 0,
+      grade,
+      cai: caiScoreFromGrade(grade, latest.pm10 ?? 0),
+      o3: latest.o3 ?? 0,
+      no2: latest.no2 ?? 0,
+      co: latest.co ?? 0,
+      so2: latest.so2 ?? 0,
+      updatedAt: new Date(latest.measured_at),
+      history: list.slice(-24).map(r => ({
+        hour: new Date(r.measured_at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }),
+        pm10: r.pm10 ?? 0,
+        pm25: r.pm25 ?? 0,
+      })),
+    };
+  });
+
+  if (matched === 0) throw new Error("연동된 측정소 데이터가 없습니다. collect 워크플로 실행 여부를 확인하세요.");
+}
+
+async function refreshData() {
+  const statusEl = document.getElementById("data-status");
+  try {
+    await loadRealData();
+    if (statusEl) statusEl.textContent = "측정소를 클릭하면 실시간 정보를 볼 수 있어요 (에어코리아 실측 데이터 연동됨)";
+  } catch (err) {
+    console.warn("실시간 데이터 연동 실패, 예시 데이터로 표시합니다:", err.message);
+    if (statusEl) statusEl.textContent = "실시간 데이터를 불러오지 못해 예시 데이터를 표시하고 있어요";
+  }
+  renderMap();
+  renderFavorites();
+  if (currentStationId) renderDetailPanel(currentStationId);
+}
 
 /* ===================== 즐겨찾기 (localStorage) ===================== */
 const FAV_KEY = "pm_favorites";
@@ -626,6 +722,8 @@ function closeDetailPanel() {
 /* ===================== 초기화 ===================== */
 renderFavorites();
 renderMap();
+refreshData();
+setInterval(refreshData, 5 * 60 * 1000); // 5분마다 최신 측정값 갱신
 </script>
 </body>
 </html>
